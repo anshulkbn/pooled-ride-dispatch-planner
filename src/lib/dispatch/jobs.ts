@@ -1,4 +1,5 @@
 /** The three jobs the dashboard runs, kept free of worker plumbing. */
+import type { BenchmarkParams } from "./benchmark";
 import { buildRtvGraph } from "./graph";
 import {
   simulateRollingDispatch,
@@ -265,7 +266,8 @@ export function runSweep(params: SweepParams, engine: MipEngine, progress: Progr
 export type Job =
   | { kind: "batch"; params: BatchParams }
   | { kind: "replay"; params: ReplayParams }
-  | { kind: "sweep"; params: SweepParams };
+  | { kind: "sweep"; params: SweepParams }
+  | { kind: "benchmark"; params: BenchmarkParams };
 
 export type WorkerMessage =
   | { id: number; type: "progress"; done: number; total: number; label: string }

@@ -2,12 +2,13 @@
 import loadHighs from "highs";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { runBenchmark } from "@/lib/dispatch/benchmark";
 import { buildRtvGraph } from "@/lib/dispatch/graph";
 import { simulateRollingDispatch, summarizeReplay } from "@/lib/dispatch/replay";
 import { solveExact, solveGreedy, type MipEngine } from "@/lib/dispatch/solver";
 import { generateRequests, generateVehicles } from "@/lib/dispatch/synthetic";
 import { TravelTimeModel } from "@/lib/dispatch/travel";
-import type { RideRequest, RtvGraph, Vehicle } from "@/lib/dispatch/types";
+import { emptyStats, type RideRequest, type RtvGraph, type Vehicle } from "@/lib/dispatch/types";
 
 const model = new TravelTimeModel({ averageSpeedMps: 6.5, roadCircuity: 1.3 });
 let engine: MipEngine;
@@ -128,6 +129,62 @@ describe("assignment solvers", () => {
     }
     const exact = solveExact(graph, engine, { timeLimitS: 10 });
     expect(exact.servedRequests).toBeGreaterThanOrEqual(solveGreedy(graph).servedRequests);
+  });
+});
+
+describe("exact solver against the greedy heuristic", () => {
+  it("serves a rider the greedy heuristic strands by taking the cheapest pool first", () => {
+    // v1 is the only vehicle that can reach r3. Greedy puts the r1+r2 pool on v1
+    // because it is cheapest there, which leaves r3 without a ride.
+    const solo = (id: string) => ({ id: `solo-${id}`, requestIds: [id], stops: [] });
+    const edge = (tripOptionId: string, vehicleId: string, costUnits: number) => ({
+      tripOptionId,
+      vehicleId,
+      costUnits,
+      deadheadS: 0,
+      routeDriveS: 0,
+      metrics: {},
+    });
+    const graph: RtvGraph = {
+      requests: [request("r1"), request("r2"), request("r3")],
+      vehicles: [vehicle("v1"), vehicle("v2")],
+      tripOptions: [solo("r1"), solo("r2"), solo("r3"), { id: "pair-r1-r2", requestIds: ["r1", "r2"], stops: [] }],
+      candidates: [
+        edge("pair-r1-r2", "v1", 100),
+        edge("pair-r1-r2", "v2", 400),
+        edge("solo-r3", "v1", 200),
+      ],
+      stats: emptyStats(),
+    };
+    const greedy = solveGreedy(graph);
+    const exact = solveExact(graph, engine, { timeLimitS: 10 });
+    expect(greedy.servedRequests).toBe(2);
+    expect(greedy.unservedRequestIds).toEqual(["r3"]);
+    expect(exact.status).toBe("OPTIMAL");
+    expect(exact.servedRequests).toBe(3);
+    expect(exact.totalCostUnits).toBe(600);
+  });
+
+  it("is never worse on a dispatch window and is strictly better on dense demand", () => {
+    const { rows } = runBenchmark(
+      {
+        scenarios: [{ requests: 40, vehicles: 12 }],
+        instances: 6,
+        seed: 1,
+        maxWaitS: 600,
+        maxDetourRatio: 1.6,
+        timeLimitS: 10,
+      },
+      engine,
+    );
+    const row = rows[0];
+    if (!row) throw new Error("benchmark returned no row");
+    expect(row.provenOptimal).toBe(6);
+    // Every instance is a win or a tie: greedy never serves more or costs less.
+    expect(row.exactServedMore + row.exactCheaper + row.ties).toBe(6);
+    expect(row.exactServed).toBeGreaterThan(row.greedyServed);
+    expect(row.exactCheaper).toBeGreaterThan(0);
+    expect(row.meanCostGapAtEqualService ?? 0).toBeGreaterThan(0);
   });
 });
 

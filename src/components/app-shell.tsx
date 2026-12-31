@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 const NAV = [
   { to: "/", label: "Batch dispatch" },
   { to: "/replay", label: "Rolling replay" },
+  { to: "/benchmark", label: "Solver benchmark" },
   { to: "/tlc", label: "TLC demand & fleet" },
 ] as const;
 

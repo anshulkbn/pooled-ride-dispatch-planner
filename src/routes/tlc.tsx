@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Play, Square } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -123,6 +123,103 @@ function AuditList({ audit }: { audit: Record<string, number> }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** Where candidate shared rides were lost, summed over the saved runs that recorded it. */
+function poolingFunnel() {
+  const total = { orders: 0, wait: 0, capacity: 0, noVehicle: 0, noRoute: 0, feasible: 0, runs: 0 };
+  for (const run of savedFleetRuns) {
+    for (const row of savedRunRows(run)) {
+      if (!row.pooling) continue;
+      total.runs += 1;
+      total.orders += row.pooling.pairOrders;
+      total.wait += row.pooling.waitPruned;
+      total.capacity += row.pooling.capacityPruned;
+      total.noVehicle += row.pooling.noFirstPickupVehicle;
+      total.noRoute += row.pooling.noFeasibleRoute + row.pooling.noCombinedCapacityVehicle;
+      total.feasible += row.pooling.feasibleRoute;
+    }
+  }
+  return total;
+}
+
+function ZeroPoolingNote() {
+  const f = useMemo(poolingFunnel, []);
+  if (f.orders === 0) return null;
+  const share = (count: number) => fmt.pct(count / f.orders);
+  const steps = [
+    {
+      label: "Pickups too far apart",
+      count: f.wait,
+      detail: "Even an ideally placed vehicle could not reach the second pickup inside the wait limit.",
+    },
+    {
+      label: "No vehicle close enough",
+      count: f.noVehicle,
+      detail: "No free vehicle could reach the first pickup in time.",
+    },
+    {
+      label: "Party sizes over capacity",
+      count: f.capacity,
+      detail: "The two parties together exceed the seats in a vehicle.",
+    },
+    {
+      label: "Route broke a wait or detour limit",
+      count: f.noRoute,
+      detail: "A vehicle could start the route, but a rider waited or detoured too long.",
+    },
+    {
+      label: "Feasible shared routes",
+      count: f.feasible,
+      detail: "Candidate shared rides the solver could have chosen.",
+    },
+  ];
+  return (
+    <Panel title="Why the TLC replays pooled no trips">
+      <p className="max-w-4xl text-sm leading-relaxed text-muted-foreground">
+        Every saved TLC replay served solo trips only. That is a property of the sampled demand,
+        not a solver miss: across the {f.runs} saved scenarios that recorded pooling diagnostics,{" "}
+        <span className="num text-foreground">{fmt.int(f.orders)}</span> candidate shared-ride
+        orderings were examined and{" "}
+        <span className="num text-foreground">{fmt.int(f.feasible)}</span> were feasible, so the
+        exact solver and the greedy heuristic had identical choices.
+      </p>
+      <div className="mt-4 overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>What ruled the pair out</TableHead>
+              <TableHead className="text-right">Orderings</TableHead>
+              <TableHead className="text-right">Share</TableHead>
+              <TableHead className="hidden md:table-cell">Meaning</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {steps.map((step) => (
+              <TableRow key={step.label}>
+                <TableCell>{step.label}</TableCell>
+                <TableCell className="num text-right">{fmt.int(step.count)}</TableCell>
+                <TableCell className="num text-right">{share(step.count)}</TableCell>
+                <TableCell className="hidden text-xs text-muted-foreground md:table-cell">
+                  {step.detail}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="mt-3 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+        The replays sample 50 to 250 trips from a two-hour, city-wide window, so two riders
+        rarely start near each other within the same few minutes. The full month averages{" "}
+        {fmt.int(Math.round(tlcProfile.valid_trip_count / tlcProfile.observed_date_count))} trips
+        a day, far denser than these samples. The{" "}
+        <Link to="/benchmark" className="text-primary underline underline-offset-2">
+          solver benchmark
+        </Link>{" "}
+        uses dense demand, where shared rides exist and the two solvers do differ.
+      </p>
+    </Panel>
   );
 }
 
@@ -394,6 +491,8 @@ function TlcPage() {
             </TabsContent>
           </Tabs>
         </Panel>
+
+        <ZeroPoolingNote />
 
         <div className="grid gap-5 xl:grid-cols-2">
           <Panel title="Travel-time holdout">

@@ -3,6 +3,7 @@
 import loadHighs from "highs";
 import wasmUrl from "highs/runtime?url";
 
+import { runBenchmark } from "./benchmark";
 import { runBatch, runReplay, runSweep, type Job, type WorkerMessage } from "./jobs";
 import type { MipEngine } from "./solver";
 
@@ -32,7 +33,9 @@ scope.onmessage = async (event) => {
         ? runBatch(job.params, engine)
         : job.kind === "replay"
           ? runReplay(job.params, engine, progress)
-          : runSweep(job.params, engine, progress);
+          : job.kind === "sweep"
+            ? runSweep(job.params, engine, progress)
+            : runBenchmark(job.params, engine, progress);
     scope.postMessage({ id, type: "result", result });
   } catch (error) {
     // A crashed WebAssembly instance cannot be reused; load a fresh one next time.
