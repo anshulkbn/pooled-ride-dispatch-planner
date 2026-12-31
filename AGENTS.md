@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- The dispatch engine (RTV graph, solvers, rolling replay) lives in `src/lib/dispatch/` as pure TypeScript with no DOM or React imports, so it runs in both the web worker and vitest. Why: it is a port of the original Python package and must stay testable.
+- Solves run client-side in `src/lib/dispatch/worker.ts` via `useDispatchRunner`; never call the solver on the main thread or on the server. Why: the exact solver is HiGHS WebAssembly (4 MB) and long runs must not block the UI or the Worker runtime.
+- TLC results are read-only saved JSON in `src/data/`, typed through `src/lib/tlc-data.ts`. Why: the raw TLC Parquet files and the Python loaders are not part of this app.

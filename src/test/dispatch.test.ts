@@ -1,0 +1,152 @@
+// @vitest-environment node
+import loadHighs from "highs";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { buildRtvGraph } from "@/lib/dispatch/graph";
+import { simulateRollingDispatch, summarizeReplay } from "@/lib/dispatch/replay";
+import { solveExact, solveGreedy, type MipEngine } from "@/lib/dispatch/solver";
+import { generateRequests, generateVehicles } from "@/lib/dispatch/synthetic";
+import { TravelTimeModel } from "@/lib/dispatch/travel";
+import type { RideRequest, RtvGraph, Vehicle } from "@/lib/dispatch/types";
+
+const model = new TravelTimeModel({ averageSpeedMps: 6.5, roadCircuity: 1.3 });
+let engine: MipEngine;
+
+beforeAll(async () => {
+  engine = (await loadHighs()) as unknown as MipEngine;
+});
+
+const request = (id: string, overrides: Partial<RideRequest> = {}): RideRequest => ({
+  id,
+  requestTimeS: 0,
+  origin: [-73.9855, 40.758],
+  destination: [-73.9442, 40.6782],
+  partySize: 1,
+  maxWaitS: 300,
+  maxDetourRatio: 1.2,
+  maxDetourS: 300,
+  ...overrides,
+});
+const vehicle = (id: string, overrides: Partial<Vehicle> = {}): Vehicle => ({
+  id,
+  location: [-73.985, 40.7575],
+  capacity: 4,
+  availableAtS: 0,
+  ...overrides,
+});
+
+/** Brute force: best (served, -cost) over every valid subset of candidates. */
+function bruteForce(graph: RtvGraph) {
+  const requestsOf = new Map(graph.tripOptions.map((o) => [o.id, o.requestIds]));
+  let best = { served: 0, cost: 0 };
+  const visit = (i: number, vehicles: Set<string>, requests: Set<string>, cost: number) => {
+    if (requests.size > best.served || (requests.size === best.served && cost < best.cost)) {
+      best = { served: requests.size, cost };
+    }
+    for (let j = i; j < graph.candidates.length; j += 1) {
+      const c = graph.candidates[j];
+      if (!c) continue;
+      const ids = requestsOf.get(c.tripOptionId) ?? [];
+      if (vehicles.has(c.vehicleId) || ids.some((id) => requests.has(id))) continue;
+      visit(j + 1, new Set([...vehicles, c.vehicleId]), new Set([...requests, ...ids]), cost + c.costUnits);
+    }
+  };
+  visit(0, new Set(), new Set(), 0);
+  return best;
+}
+
+describe("RTV graph feasibility rules", () => {
+  it("pools two riders on the same corridor and reports zero-detour metrics within limits", () => {
+    const graph = buildRtvGraph(
+      [request("r1"), request("r2", { origin: [-73.9854, 40.7579], destination: [-73.9443, 40.6783] })],
+      [vehicle("v1")],
+      model,
+      { dispatchTimeS: 0 },
+    );
+    expect(graph.stats.feasiblePooledOptions).toBeGreaterThan(0);
+    for (const candidate of graph.candidates) {
+      for (const metrics of Object.values(candidate.metrics)) {
+        expect(metrics.waitS).toBeLessThanOrEqual(300 + 1e-9);
+        expect(metrics.detourS).toBeLessThanOrEqual(300 + 1e-9);
+        expect(metrics.detourRatio).toBeLessThanOrEqual(1.2 + 1e-9);
+      }
+    }
+  });
+
+  it("rejects a vehicle that cannot reach the pickup within the maximum wait", () => {
+    const graph = buildRtvGraph([request("r1")], [vehicle("v1", { location: [-73.7781, 40.6413] })], model, {
+      dispatchTimeS: 0,
+    });
+    expect(graph.candidates).toHaveLength(0);
+  });
+
+  it("never pools parties that exceed vehicle capacity", () => {
+    const graph = buildRtvGraph(
+      [request("r1", { partySize: 3 }), request("r2", { partySize: 2 })],
+      [vehicle("v1")],
+      model,
+      { dispatchTimeS: 0 },
+    );
+    expect(graph.stats.capacityPruned).toBe(4);
+    expect(graph.tripOptions.every((o) => o.requestIds.length === 1)).toBe(true);
+  });
+
+  it("wait-bound pruning does not change the feasible graph", () => {
+    const requests = generateRequests(24, { seed: 3, horizonS: 30, maxWaitS: 300, maxDetourRatio: 1.2, maxDetourS: 300 });
+    const vehicles = generateVehicles(10, 7, 4);
+    const pruned = buildRtvGraph(requests, vehicles, model, { waitBoundPruning: true });
+    const full = buildRtvGraph(requests, vehicles, model, { waitBoundPruning: false });
+    expect(pruned.candidates.map((c) => [c.tripOptionId, c.vehicleId, c.costUnits])).toEqual(
+      full.candidates.map((c) => [c.tripOptionId, c.vehicleId, c.costUnits]),
+    );
+  });
+});
+
+describe("assignment solvers", () => {
+  it("exact solver maximizes served requests first, then minimizes cost (matches brute force)", () => {
+    for (const seed of [1, 2, 5, 7, 11]) {
+      const requests = generateRequests(10, { seed, horizonS: 30, maxWaitS: 600, maxDetourRatio: 1.6, maxDetourS: 300 });
+      const vehicles = generateVehicles(5, seed + 4, 4);
+      const graph = buildRtvGraph(requests, vehicles, model);
+      const exact = solveExact(graph, engine, { timeLimitS: 10 });
+      const best = bruteForce(graph);
+      expect(exact.status).toBe("OPTIMAL");
+      expect({ served: exact.servedRequests, cost: exact.totalCostUnits }).toEqual(best);
+    }
+  });
+
+  it("gives each vehicle at most one route and each request at most one trip", () => {
+    const requests = generateRequests(40, { seed: 7, horizonS: 30, maxWaitS: 600, maxDetourRatio: 1.6, maxDetourS: 300 });
+    const graph = buildRtvGraph(requests, generateVehicles(20, 11, 4), model);
+    const requestsOf = new Map(graph.tripOptions.map((o) => [o.id, o.requestIds]));
+    for (const result of [solveExact(graph, engine, { timeLimitS: 10 }), solveGreedy(graph)]) {
+      const vehicles = result.assignments.map((a) => a.vehicleId);
+      const served = result.assignments.flatMap((a) => requestsOf.get(a.tripOptionId) ?? []);
+      expect(new Set(vehicles).size).toBe(vehicles.length);
+      expect(new Set(served).size).toBe(served.length);
+      expect(served.length + result.unservedRequestIds.length).toBe(graph.requests.length);
+    }
+    const exact = solveExact(graph, engine, { timeLimitS: 10 });
+    expect(exact.servedRequests).toBeGreaterThanOrEqual(solveGreedy(graph).servedRequests);
+  });
+});
+
+describe("rolling replay", () => {
+  it("accounts for every request as served, expired or pending and keeps vehicles busy until drop-off", () => {
+    const requests = generateRequests(60, { seed: 7, horizonS: 1800, maxWaitS: 300, maxDetourRatio: 1.2, maxDetourS: 300 });
+    const replay = simulateRollingDispatch(requests, generateVehicles(8, 11, 4), {
+      dispatchIntervalS: 30,
+      model,
+      solve: (graph) => solveExact(graph, engine, { timeLimitS: 5 }),
+    });
+    const summary = summarizeReplay(replay);
+    expect(summary.servedRequests + replay.expiredRequestIds.length + replay.pendingRequestIds.length).toBe(60);
+    expect(replay.pendingRequestIds).toHaveLength(0);
+    const lastFree = new Map<string, number>();
+    for (const a of replay.assignments) {
+      expect(a.dispatchTimeS).toBeGreaterThanOrEqual(lastFree.get(a.vehicleId) ?? 0);
+      lastFree.set(a.vehicleId, a.vehicleFreeAtS);
+      for (const m of Object.values(a.metrics)) expect(m.waitS).toBeLessThanOrEqual(300 + 1e-9);
+    }
+  });
+});

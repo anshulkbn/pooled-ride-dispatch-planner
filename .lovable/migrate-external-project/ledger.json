@@ -1,0 +1,14 @@
+[
+  {"capability":"code: Streamlit dashboard (Dispatch, Rolling Replay, TLC Demand and Fleet pages)","source":"app/","outcome":"migrate to TanStack Start web app","status":"verified","next_action":"none"},
+  {"capability":"code: RTV graph builder, exact assignment (OR-Tools CP-SAT), greedy heuristic (C++17), rolling replay","source":"src/ridepooling, cpp/","outcome":"port to TypeScript running in the browser (HiGHS WebAssembly for the exact solve)","status":"verified","next_action":"none"},
+  {"capability":"records: saved TLC results (demand profile, fleet sweeps, travel-time holdout, solver comparisons)","source":"data/processed/*.json","outcome":"bundle as read-only app data","status":"verified","next_action":"none"},
+  {"capability":"live TLC Parquet ingestion, taxi-zone geometry, historical OD travel model","source":"src/ridepooling/data, routing.py, data/raw (142 MB)","outcome":"not migrated: needs Python/pandas/geopandas and files too large for the browser","status":"left_out","next_action":"user decides whether to add preset TLC samples for live replay"},
+  {"capability":"OSRM table travel model (self-hosted service)","source":"routing.py","outcome":"not migrated","status":"left_out","next_action":"user supplies a reachable OSRM URL if wanted"},
+  {"capability":"CLIs, online JSONL dispatcher, Docker deployment, C++ binary build","source":"pyproject.toml, simulation/online.py, Dockerfile, cpp/","outcome":"not applicable to a hosted web app","status":"left_out","next_action":"none"},
+  {"capability":"schema / database","source":"none detected","outcome":"none","status":"verified_absent","next_action":"none"},
+  {"capability":"auth identities and authorization","source":"none detected","outcome":"none","status":"verified_absent","next_action":"none"},
+  {"capability":"uploaded file bytes / storage","source":"none detected","outcome":"none","status":"verified_absent","next_action":"none"},
+  {"capability":"external providers, public endpoints, callbacks, webhooks, schedules, secrets","source":"none detected (only optional local OSRM URL)","outcome":"none","status":"verified_absent","next_action":"none"},
+  {"capability":"cutover","source":"local Streamlit/Docker","outcome":"publish from Lovable","status":"pending","next_action":"user publishes"},
+  {"capability":"verification","source":"-","outcome":"7 engine tests pass; all three pages exercised in a browser at desktop and phone width","status":"verified","next_action":"none"}
+]
