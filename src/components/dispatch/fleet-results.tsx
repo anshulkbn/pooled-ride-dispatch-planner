@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+
+import { AiExplanation } from "@/components/dispatch/ai-explanation";
 import { TrendChart } from "@/components/dispatch/charts";
 import { fmt } from "@/components/dispatch/ui";
 import {
@@ -8,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { fleetFactsFrom, type FleetContext } from "@/lib/explain";
 
 export interface FleetRow {
   vehicles: number;
@@ -40,7 +44,8 @@ function Num({ children }: { children: React.ReactNode }) {
   return <TableCell className="num text-right">{children}</TableCell>;
 }
 
-export function FleetResults({ rows }: { rows: FleetRow[] }) {
+export function FleetResults({ rows, context }: { rows: FleetRow[]; context: FleetContext }) {
+  const facts = useMemo(() => fleetFactsFrom(context, rows), [context, rows]);
   const diagnostics = rows.every((row) => row.pooling);
   const anyFeasiblePool = rows.some((row) => (row.pooling?.feasibleOptions ?? 0) > 0);
   return (
@@ -68,6 +73,7 @@ export function FleetResults({ rows }: { rows: FleetRow[] }) {
           dots
         />
       </div>
+      <AiExplanation title="Fleet trade-offs" facts={facts} className="bg-background/40" />
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>

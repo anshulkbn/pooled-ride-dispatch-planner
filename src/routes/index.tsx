@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { AiExplanation } from "@/components/dispatch/ai-explanation";
 import { RouteMap, type MapRoute } from "@/components/dispatch/route-map";
 import {
   EmptyState,
@@ -27,6 +28,7 @@ import {
 import { useDispatchRunner } from "@/hooks/use-dispatch-runner";
 import type { BatchParams, BatchResult } from "@/lib/dispatch/jobs";
 import { DEFAULTS } from "@/lib/dispatch/types";
+import { batchFactsFrom } from "@/lib/explain";
 
 const DESCRIPTION =
   "Build a request-trip-vehicle shareability graph for a synthetic NYC-style batch and solve the exact pooled assignment in your browser.";
@@ -93,6 +95,7 @@ function BatchDispatchPage() {
     };
   }, [result]);
 
+  const facts = useMemo(() => (result ? batchFactsFrom(result) : null), [result]);
   const running = runner.status === "running";
 
   return (
@@ -174,6 +177,7 @@ function BatchDispatchPage() {
               </Panel>
 
               <div className="min-w-0 space-y-5">
+                {facts ? <AiExplanation title="Why this outcome" facts={facts} /> : null}
                 <Panel title="Assignments" aside={<span className="num text-xs text-muted-foreground">{fmt.int(result.totalCostUnits)} cost units</span>}>
                   {result.assignments.length === 0 ? (
                     <p className="text-sm text-muted-foreground">

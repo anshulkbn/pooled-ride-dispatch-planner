@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Play, Square } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { AiExplanation } from "@/components/dispatch/ai-explanation";
 import { TrendChart } from "@/components/dispatch/charts";
 import { RouteMap, type MapRoute } from "@/components/dispatch/route-map";
 import {
@@ -36,6 +37,7 @@ import {
 import { useDispatchRunner } from "@/hooks/use-dispatch-runner";
 import type { ReplayJobResult, ReplayParams, ReplayRun } from "@/lib/dispatch/jobs";
 import { DEFAULTS, type SolverBackend } from "@/lib/dispatch/types";
+import { replayFactsFrom } from "@/lib/explain";
 
 const DESCRIPTION =
   "Replay synthetic NYC-style ride requests through rolling dispatch windows and compare the exact solver with the greedy heuristic.";
@@ -211,6 +213,7 @@ function ReplayResults({
       })),
     [assignments],
   );
+  const facts = useMemo(() => replayFactsFrom(result), [result]);
   const p = result.params;
 
   return (
@@ -288,6 +291,10 @@ function ReplayResults({
           />
         </Panel>
         <div className="min-w-0 space-y-5">
+          <AiExplanation
+            title={result.runs.length > 1 ? "Why the solvers differ" : "Why this outcome"}
+            facts={facts}
+          />
           <Panel title="Runtime per dispatch cycle">
             <TrendChart
               description="Graph construction and solver runtime across dispatch cycles"

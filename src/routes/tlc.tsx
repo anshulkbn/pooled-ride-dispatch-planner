@@ -156,7 +156,17 @@ function SavedRuns() {
         {run.vehicle_capacity} seats · {run.dispatch_interval_s.toFixed(0)} s dispatch interval ·{" "}
         {run.solver}, {run.time_limit_s_per_window} s limit per window
       </p>
-      <FleetResults rows={rows} />
+      <FleetResults
+        rows={rows}
+        context={{
+          demand: "tlc",
+          requests: run.request_count,
+          vehicleCapacity: run.vehicle_capacity,
+          dispatchIntervalS: run.dispatch_interval_s,
+          maxWaitS: run.max_wait_s,
+          maxDetourRatio: run.max_detour_ratio,
+        }}
+      />
       <details className="rounded-md border px-3 py-2 text-sm">
         <summary className="cursor-pointer select-none font-medium">
           Replay sample preprocessing audit
@@ -177,6 +187,7 @@ function LiveSweep() {
   const [formError, setFormError] = useState<string | null>(null);
   const runner = useDispatchRunner<SweepResult>();
   const running = runner.status === "running";
+  const sweep = runner.result?.params;
 
   const rows = useMemo<FleetRow[]>(
     () =>
@@ -281,9 +292,19 @@ function LiveSweep() {
               ? "Simulating fleets…"
               : "Sweeps the exact rolling dispatcher over one fixed synthetic request stream (30-minute demand horizon). Enter vehicle counts and run."}
           </EmptyState>
-        ) : (
+        ) : !sweep ? null : (
           <div aria-busy={running}>
-            <FleetResults rows={rows} />
+            <FleetResults
+              rows={rows}
+              context={{
+                demand: "synthetic",
+                requests: sweep.requestCount,
+                vehicleCapacity: sweep.capacity,
+                dispatchIntervalS: sweep.intervalS,
+                maxWaitS: sweep.maxWaitS,
+                maxDetourRatio: sweep.maxDetourRatio,
+              }}
+            />
           </div>
         )}
       </div>
