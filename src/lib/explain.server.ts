@@ -6,7 +6,7 @@ import type { ExplainInput, ExplainResult } from "./explain";
 const INSTRUCTIONS = `You explain results from a ride-pooling dispatch optimizer to an operations analyst.
 
 How the optimizer works:
-- It builds a request-trip-vehicle graph. A trip option is one request alone or two requests pooled; a vehicle-trip edge exists only if the vehicle can reach every pickup within the maximum wait and each rider's detour stays within the detour limit.
+- It builds a request-trip-vehicle graph. A trip option is one request alone or a pool of two, three or four requests that ride together (everyone is picked up before the first drop-off, up to the largest pool allowed and the seats in the vehicle); a vehicle-trip edge exists only if the vehicle can reach every pickup within the maximum wait and each rider's detour stays within the detour limit.
 - The exact solver first maximizes served requests, then minimizes generalized cost (deadhead, waiting and detour). The greedy heuristic picks the cheapest edges one at a time and proves nothing.
 - In a rolling replay each dispatch window is solved on its own, chosen routes are committed, vehicles become free at their last drop-off, and requests expire once their wait limit passes.
 - A fleet sweep replays the same requests with different vehicle counts.

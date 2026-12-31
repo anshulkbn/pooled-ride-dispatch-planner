@@ -15,6 +15,7 @@ import {
   DEFAULTS,
   nowMs,
   type GraphStats,
+  type PoolSize,
   type RideRequest,
   type RiderMetrics,
   type RtvGraph,
@@ -46,6 +47,7 @@ export interface BatchParams {
   maxWaitS: number;
   maxDetourRatio: number;
   seed: number;
+  maxPoolSize: PoolSize;
 }
 
 export interface BatchAssignment {
@@ -63,6 +65,7 @@ export interface BatchResult {
   requests: RideRequest[];
   vehicles: Vehicle[];
   assignments: BatchAssignment[];
+  maxPoolSize: PoolSize;
   status: SolverStatus;
   optimalityProven: boolean;
   servedRequests: number;
@@ -85,7 +88,9 @@ export function runBatch(params: BatchParams, engine: MipEngine): BatchResult {
   });
   const vehicles = generateVehicles(params.vehicleCount, params.seed + 4, DEFAULTS.vehicleCapacity);
   const graphStarted = nowMs();
-  const graph = buildRtvGraph(requests, vehicles, defaultModel());
+  const graph = buildRtvGraph(requests, vehicles, defaultModel(), {
+    maxPoolSize: params.maxPoolSize,
+  });
   const graphBuildMs = nowMs() - graphStarted;
   const result = solveExact(graph, engine, { timeLimitS: DEFAULTS.timeLimitS });
 
@@ -111,6 +116,7 @@ export function runBatch(params: BatchParams, engine: MipEngine): BatchResult {
     requests: graph.requests,
     vehicles: graph.vehicles,
     assignments,
+    maxPoolSize: params.maxPoolSize,
     status: result.status,
     optimalityProven: result.optimalityProven,
     servedRequests: result.servedRequests,
@@ -139,6 +145,7 @@ export interface ReplayParams {
   timeLimitS: number;
   waitBoundPruning: boolean;
   cacheTravelTimes: boolean;
+  maxPoolSize: PoolSize;
 }
 
 export interface ReplayRun {
@@ -178,6 +185,7 @@ export function runReplay(
       solve: makeSolver(backend, engine, params.timeLimitS),
       waitBoundPruning: params.waitBoundPruning,
       cacheTravelTimes: params.cacheTravelTimes,
+      maxPoolSize: params.maxPoolSize,
       onProgress: (done, total) =>
         progress(index * total + done, backends.length * total, `${label}: dispatch windows`),
     });

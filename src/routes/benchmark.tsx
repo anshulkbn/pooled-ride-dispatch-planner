@@ -9,6 +9,7 @@ import {
   fmt,
   PageHeader,
   Panel,
+  PoolSizeField,
   RunProgress,
   SliderField,
   Stat,
@@ -95,6 +96,7 @@ function BenchmarkPage() {
             <SliderField id="b-instances" label="Instances per size" value={params.instances} min={4} max={20} step={2} onChange={(v) => set("instances", v)} />
             <SliderField id="b-wait" label="Maximum wait" value={params.maxWaitS} min={120} max={600} step={60} format={(v) => `${v} s`} onChange={(v) => set("maxWaitS", v)} />
             <SliderField id="b-detour" label="Maximum detour ratio" value={params.maxDetourRatio} min={1.1} max={1.6} step={0.1} format={(v) => v.toFixed(1)} onChange={(v) => set("maxDetourRatio", Math.round(v * 10) / 10)} />
+            <PoolSizeField id="b-pool" value={params.maxPoolSize} onChange={(v) => set("maxPoolSize", v)} />
             <div className="space-y-2">
               <Label htmlFor="b-seed">First seed</Label>
               <Input
@@ -136,12 +138,13 @@ function BenchmarkPage() {
             <EmptyState>{running ? "Solving instances…" : "Run the benchmark to see results."}</EmptyState>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
                 <Stat label="Instances solved" value={instances} hint={`${sum((r) => r.provenOptimal)} proven optimal`} />
                 <Stat label="Exact served more" value={`${sum((r) => r.exactServedMore)} / ${instances}`} tone="primary" hint="more riders than greedy" />
                 <Stat label="Exact cheaper" value={`${sum((r) => r.exactCheaper)} / ${instances}`} tone="pool" hint="same riders, lower cost" />
                 <Stat label="Greedy cost overrun" value={fmt.pct(meanGap, 2)} hint="at equal riders served" />
-                <Stat label="Extra riders served" value={sum((r) => r.exactServed - r.greedyServed)} hint={`of ${fmt.int(offered)} requests`} />
+                <Stat label="Extra riders served" value={sum((r) => r.exactServed - r.greedyServed)} hint={`over greedy, of ${fmt.int(offered)} requests`} />
+                <Stat label="Riders added by larger pools" value={sum((r) => r.exactServed - r.pairOnlyServed)} tone="pool" hint={`over pairs only · ${sum((r) => r.largePoolTrips)} trips with 3–4 requests`} />
               </div>
 
               <Panel title="Results by problem size">
@@ -154,6 +157,8 @@ function BenchmarkPage() {
                           "Vehicles",
                           "Exact served",
                           "Greedy served",
+                          "Pairs-only served",
+                          "Trips of 3–4",
                           "Served more",
                           "Cheaper",
                           "Tie",
@@ -175,6 +180,8 @@ function BenchmarkPage() {
                           <Num>{r.vehicles}</Num>
                           <Num>{fmt.pct(r.exactServed / (r.requests * r.instances))}</Num>
                           <Num>{fmt.pct(r.greedyServed / (r.requests * r.instances))}</Num>
+                          <Num>{fmt.pct(r.pairOnlyServed / (r.requests * r.instances))}</Num>
+                          <Num>{r.largePoolTrips}</Num>
                           <Num>{r.exactServedMore}</Num>
                           <Num>{r.exactCheaper}</Num>
                           <Num>{r.ties}</Num>
@@ -190,8 +197,10 @@ function BenchmarkPage() {
                 <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
                   Served more, Cheaper and Tie count instances. Greedy overrun is the heuristic's
                   average extra cost on instances where both served the same number of riders.
-                  Wait-pruned is the share of candidate shared-ride orderings rejected by the
-                  wait bound before any vehicle was checked.
+                  Pairs-only served is the exact solver on the same instances with pools capped
+                  at two requests, so the gap to Exact served is what pools of three and four
+                  add. Wait-pruned is the share of candidate pair orderings rejected by the wait
+                  bound before any vehicle was checked.
                 </p>
               </Panel>
 
@@ -213,7 +222,7 @@ function BenchmarkPage() {
                 <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
                   Times are measured in this browser and vary by device. The exact solver's cost
                   grows fastest because the number of feasible vehicle-trip edges grows roughly
-                  with the square of demand.
+                  with the square of demand, and faster still once pools of three and four are feasible.
                 </p>
               </Panel>
             </>

@@ -63,6 +63,11 @@ export interface GraphStats {
   withFeasibleRoute: number;
   feasiblePooledOptions: number;
   feasiblePooledEdges: number;
+  /** Request sets of three or four whose every smaller sub-pool was feasible, so routes were searched. */
+  largerPoolSetsEvaluated: number;
+  /** Sets of three / four requests with at least one vehicle that can carry them together. */
+  feasiblePoolsOfThree: number;
+  feasiblePoolsOfFour: number;
   travelCacheHits: number;
   travelCacheMisses: number;
 }
@@ -76,6 +81,8 @@ export interface RtvGraph {
 }
 
 export type SolverStatus = "OPTIMAL" | "FEASIBLE" | "NO_PENDING";
+/** Most requests one vehicle may carry together. */
+export type PoolSize = 2 | 3 | 4;
 export type SolverBackend = "exact" | "greedy";
 
 export interface SelectedAssignment {
@@ -100,6 +107,7 @@ export interface TravelModelConfig {
 
 export const DEFAULTS = {
   vehicleCapacity: 4,
+  maxPoolSize: 4,
   maxWaitS: 300,
   maxDetourRatio: 1.2,
   maxDetourS: 300,
@@ -124,6 +132,9 @@ export function emptyStats(): GraphStats {
     withFeasibleRoute: 0,
     feasiblePooledOptions: 0,
     feasiblePooledEdges: 0,
+    largerPoolSetsEvaluated: 0,
+    feasiblePoolsOfThree: 0,
+    feasiblePoolsOfFour: 0,
     travelCacheHits: 0,
     travelCacheMisses: 0,
   };

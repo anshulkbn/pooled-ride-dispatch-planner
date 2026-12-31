@@ -11,6 +11,7 @@ import {
   fmt,
   PageHeader,
   Panel,
+  PoolSizeField,
   RunProgress,
   SliderField,
   Stat,
@@ -69,6 +70,7 @@ const INITIAL: ReplayParams = {
   timeLimitS: DEFAULTS.timeLimitS,
   waitBoundPruning: true,
   cacheTravelTimes: true,
+  maxPoolSize: DEFAULTS.maxPoolSize,
 };
 
 const SOLVER_LABEL: Record<SolverBackend, string> = {
@@ -158,6 +160,7 @@ function RollingReplayPage() {
                 </SelectContent>
               </Select>
             </div>
+            <PoolSizeField id="r-pool" value={params.maxPoolSize} onChange={(v) => set("maxPoolSize", v)} />
             <div className="space-y-3">
               <SwitchField id="r-compare" label="Also run the other solver and compare" checked={params.compareSolvers} onChange={(v) => set("compareSolvers", v)} />
               <SwitchField id="r-prune" label="Prune pair orders with impossible minimum wait" checked={params.waitBoundPruning} onChange={(v) => set("waitBoundPruning", v)} />
@@ -229,7 +232,7 @@ function ReplayResults({
         <Stat label="Served" value={summary.servedRequests} tone="primary" />
         <Stat label="Service rate" value={fmt.pct(summary.serviceRate)} tone="primary" />
         <Stat label="Expired" value={summary.expiredRequests} />
-        <Stat label="Pooled trips" value={summary.pooledTrips} tone="pool" />
+        <Stat label="Pooled trips" value={summary.pooledTrips} tone="pool" hint={`${summary.largePoolTrips} with 3–4 requests`} />
         <Stat label="P95 wait" value={fmt.seconds(summary.p95WaitS)} />
         <Stat label="Graph build" value={fmt.ms(summary.graphBuildMs)} />
         <Stat

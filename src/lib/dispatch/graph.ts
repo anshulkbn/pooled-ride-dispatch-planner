@@ -1,10 +1,23 @@
-/** Enumerate feasible solo and two-request trip options (the RTV graph). */
+/**
+ * Enumerate feasible trip options (the RTV graph): solo trips, pairs, and
+ * pools of three and four requests.
+ *
+ * A pooled route picks everyone up before the first drop-off. Under that rule
+ * and a travel time that obeys the triangle inequality, dropping a rider from
+ * a feasible route leaves a feasible route for the same vehicle (every wait
+ * and ride gets shorter). So a set of k requests can only be feasible for a
+ * vehicle if each of its (k-1)-subsets is, and larger pools are grown level by
+ * level from the feasible smaller ones (Alonso-Mora et al., 2017) without
+ * losing any feasible pool.
+ */
 import { TravelTimeModel } from "./travel";
 import {
   byId,
   emptyStats,
   type Candidate,
+  DEFAULTS,
   type Point,
+  type PoolSize,
   type RideRequest,
   type RiderMetrics,
   type RtvGraph,
@@ -38,6 +51,8 @@ export interface BuildGraphOptions {
   detourCostWeight?: number;
   waitBoundPruning?: boolean;
   cacheTravelTimes?: boolean;
+  /** Largest number of requests in one pooled trip (2, 3 or 4). Default 4. */
+  maxPoolSize?: PoolSize;
 }
 
 const pointKey = (p: Point) => `${p[0]},${p[1]}`;
@@ -84,6 +99,7 @@ export function buildRtvGraph(
   const detourCostWeight = options.detourCostWeight ?? 1;
   const waitBoundPruning = options.waitBoundPruning ?? true;
   const cacheTravelTimes = options.cacheTravelTimes ?? true;
+  const maxPoolSize = options.maxPoolSize ?? DEFAULTS.maxPoolSize;
   const dispatchTimeS =
     options.dispatchTimeS ?? requests.reduce((max, r) => Math.max(max, r.requestTimeS), 0);
 
@@ -259,7 +275,12 @@ export function buildRtvGraph(
 
   type Outcome = "feasible" | "no_first_pickup_vehicle" | "no_combined_capacity_vehicle" | "no_feasible_route";
 
-  const addOption = (option: TripOption): Outcome => {
+  /** Vehicles that can serve each feasible request set, keyed by its sorted IDs. */
+  type PoolSet = { members: RideRequest[]; vehicleIds: Set<string> };
+  const setKey = (members: readonly RideRequest[]) => members.map((r) => r.id).join("|");
+  let poolLevel = new Map<string, PoolSet>();
+
+  const addOption = (option: TripOption, pool?: PoolSet): Outcome => {
     const firstStop = option.stops[0];
     const firstRequest = firstStop ? requestById.get(firstStop.requestId) : undefined;
     if (!firstRequest) return "no_feasible_route";
@@ -277,6 +298,7 @@ export function buildRtvGraph(
       const candidate = evaluate(option, vehicle, state);
       if (candidate) {
         candidates.push(candidate);
+        pool?.vehicleIds.add(vehicle.id);
         found = true;
       }
     }
@@ -297,6 +319,7 @@ export function buildRtvGraph(
         stats.capacityPruned += PAIR_ORDERS.length;
         continue;
       }
+      const pool: PoolSet = { members: [first, second], vehicleIds: new Set() };
       const firstToSecondMin = waitBoundPruning ? minimumLegTime(first.origin, second.origin) : 0;
       const secondToFirstMin = waitBoundPruning ? minimumLegTime(second.origin, first.origin) : 0;
 
@@ -319,13 +342,149 @@ export function buildRtvGraph(
           }
         }
         stats.pairOrdersEvaluated += 1;
-        const outcome = addOption(pairOption(first, second, index + 1, order));
+        const outcome = addOption(pairOption(first, second, index + 1, order), pool);
         if (outcome === "no_first_pickup_vehicle") stats.withoutFirstPickupVehicle += 1;
         else if (outcome === "no_combined_capacity_vehicle") stats.withoutCombinedCapacityVehicle += 1;
         else if (outcome === "no_feasible_route") stats.withoutFeasibleRoute += 1;
         else stats.withFeasibleRoute += 1;
       });
+      if (pool.vehicleIds.size > 0) poolLevel.set(setKey(pool.members), pool);
     }
+  }
+
+  /**
+   * Cheapest feasible route for one vehicle carrying all members at once:
+   * depth-first over pickup orders, then drop-off orders, cutting a branch as
+   * soon as a wait or detour limit breaks or its cost cannot beat the best.
+   */
+  const bestRoute = (members: readonly RideRequest[], vehicle: Vehicle) => {
+    const size = members.length;
+    const soloS = members.map((r) => travelTime(r.origin, r.destination));
+    const pickupOrder: number[] = [];
+    const dropoffOrder: number[] = [];
+    const pickedAtS: number[] = Array.from({ length: size }, () => 0);
+    const used: boolean[] = Array.from({ length: size }, () => false);
+    let bestCost = Number.POSITIVE_INFINITY;
+    let best: { pickups: number[]; dropoffs: number[] } | null = null;
+
+    const drop = (location: Point, clockS: number, cost: number) => {
+      if (cost >= bestCost) return;
+      if (dropoffOrder.length === size) {
+        bestCost = cost;
+        best = { pickups: [...pickupOrder], dropoffs: [...dropoffOrder] };
+        return;
+      }
+      for (let i = 0; i < size; i += 1) {
+        const request = members[i];
+        if (!request || !used[i]) continue;
+        const legS = travelTime(location, request.destination);
+        const arriveS = clockS + legS;
+        const pooledS = arriveS - (pickedAtS[i] ?? 0);
+        const solo = soloS[i] ?? 0;
+        const detourS = Math.max(0, pooledS - solo);
+        if (detourS > request.maxDetourS + EPS) continue;
+        if (Math.max(1, pooledS / Math.max(solo, 1)) > request.maxDetourRatio + EPS) continue;
+        used[i] = false;
+        dropoffOrder.push(i);
+        drop(request.destination, arriveS, cost + legS + detourCostWeight * detourS);
+        dropoffOrder.pop();
+        used[i] = true;
+      }
+    };
+
+    const pick = (location: Point, clockS: number, cost: number) => {
+      if (cost >= bestCost) return;
+      if (pickupOrder.length === size) {
+        drop(location, clockS, cost);
+        return;
+      }
+      for (let i = 0; i < size; i += 1) {
+        const request = members[i];
+        if (!request || used[i]) continue;
+        const legS = travelTime(location, request.origin);
+        const pickupS = Math.max(clockS + legS, request.requestTimeS);
+        const waitS = pickupS - request.requestTimeS;
+        if (waitS > request.maxWaitS + EPS) continue;
+        used[i] = true;
+        pickedAtS[i] = pickupS;
+        pickupOrder.push(i);
+        pick(request.origin, pickupS, cost + legS + waitCostWeight * waitS);
+        pickupOrder.pop();
+        used[i] = false;
+      }
+    };
+
+    pick(vehicle.location, Math.max(dispatchTimeS, vehicle.availableAtS), 0);
+    return best as { pickups: number[]; dropoffs: number[] } | null;
+  };
+
+  const sortedIndex = new Map(sortedById.map((r, i) => [r.id, i]));
+  for (let size = 3; size <= maxPoolSize && poolLevel.size > 0; size += 1) {
+    const nextLevel = new Map<string, PoolSet>();
+    for (const smaller of poolLevel.values()) {
+      const last = smaller.members[smaller.members.length - 1];
+      const partySize = smaller.members.reduce((sum, r) => sum + r.partySize, 0);
+      for (let j = (last ? (sortedIndex.get(last.id) ?? 0) : 0) + 1; j < sortedById.length; j += 1) {
+        const added = sortedById[j];
+        if (!added || partySize + added.partySize > maxCapacity) continue;
+        // Keep only vehicles that can serve every sub-pool one request smaller.
+        let vehicleIds = [...smaller.vehicleIds];
+        for (let skip = 0; skip < smaller.members.length && vehicleIds.length > 0; skip += 1) {
+          const sub = poolLevel.get(
+            setKey([...smaller.members.filter((_, i) => i !== skip), added]),
+          );
+          vehicleIds = sub ? vehicleIds.filter((id) => sub.vehicleIds.has(id)) : [];
+        }
+        if (vehicleIds.length === 0) continue;
+        stats.largerPoolSetsEvaluated += 1;
+        const members = [...smaller.members, added];
+        const allowed = new Set(vehicleIds);
+        const pool: PoolSet = { members, vehicleIds: new Set() };
+        for (const vehicle of activeVehicles) {
+          if (!allowed.has(vehicle.id) || vehicle.capacity < partySize + added.partySize) continue;
+          const route = bestRoute(members, vehicle);
+          if (!route) continue;
+          const stops: Stop[] = [
+            ...route.pickups.map((i): Stop => {
+              const r = members[i] ?? added;
+              return { requestId: r.id, action: "pickup", location: r.origin };
+            }),
+            ...route.dropoffs.map((i): Stop => {
+              const r = members[i] ?? added;
+              return { requestId: r.id, action: "dropoff", location: r.destination };
+            }),
+          ];
+          const option: TripOption = {
+            id: `pool-${members.map((r) => r.id).join("-")}-order-${route.pickups
+              .map((i) => i + 1)
+              .join("")}-${route.dropoffs.map((i) => i + 1).join("")}`,
+            requestIds: members.map((r) => r.id),
+            stops,
+          };
+          const firstRequest = members[route.pickups[0] ?? 0] ?? added;
+          const firstLegS = travelTime(vehicle.location, firstRequest.origin);
+          const pickupTimeS = Math.max(
+            Math.max(dispatchTimeS, vehicle.availableAtS) + firstLegS,
+            firstRequest.requestTimeS,
+          );
+          const candidate = evaluate(option, vehicle, {
+            firstLegS,
+            pickupTimeS,
+            waitS: pickupTimeS - firstRequest.requestTimeS,
+          });
+          if (!candidate) continue;
+          candidates.push(candidate);
+          optionById.set(option.id, option);
+          pool.vehicleIds.add(vehicle.id);
+        }
+        if (pool.vehicleIds.size > 0) {
+          nextLevel.set(setKey(members), pool);
+          if (size === 3) stats.feasiblePoolsOfThree += 1;
+          else stats.feasiblePoolsOfFour += 1;
+        }
+      }
+    }
+    poolLevel = nextLevel;
   }
 
   const tripOptions = [...optionById.values()].sort((a, b) => byId(a.id, b.id));

@@ -3,8 +3,16 @@ import type { ReactNode } from "react";
 
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import type { PoolSize } from "@/lib/dispatch/types";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ title, children }: { title: string; children: ReactNode }) {
@@ -180,3 +188,29 @@ export const fmt = {
     value === null || value === undefined ? "—" : `${(value * 100).toFixed(digits)}%`,
   int: (value: number) => value.toLocaleString("en-US"),
 };
+
+export function PoolSizeField({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: PoolSize;
+  onChange: (value: PoolSize) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>Largest pool</Label>
+      <Select value={String(value)} onValueChange={(v) => onChange(v === "2" ? 2 : v === "3" ? 3 : 4)}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="2">2 requests per vehicle</SelectItem>
+          <SelectItem value="3">3 requests per vehicle</SelectItem>
+          <SelectItem value="4">4 requests per vehicle</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}

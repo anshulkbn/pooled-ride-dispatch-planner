@@ -9,7 +9,7 @@ import { buildRtvGraph } from "./graph";
 import { solveExact, solveGreedy, type MipEngine } from "./solver";
 import { generateRequests, generateVehicles } from "./synthetic";
 import { TravelTimeModel } from "./travel";
-import { DEFAULTS, nowMs, type RtvGraph } from "./types";
+import { DEFAULTS, nowMs, type PoolSize, type RtvGraph } from "./types";
 
 export interface BenchmarkScenario {
   requests: number;
@@ -24,6 +24,8 @@ export interface BenchmarkParams {
   maxWaitS: number;
   maxDetourRatio: number;
   timeLimitS: number;
+  /** Largest number of requests one vehicle may carry together. */
+  maxPoolSize: PoolSize;
 }
 
 export interface BenchmarkRow extends BenchmarkScenario {
@@ -31,6 +33,12 @@ export interface BenchmarkRow extends BenchmarkScenario {
   provenOptimal: number;
   exactServed: number;
   greedyServed: number;
+  /** Riders the exact solver serves when pools are capped at two requests. */
+  pairOnlyServed: number;
+  /** Trips in the exact plan that carry three or four requests. */
+  largePoolTrips: number;
+  /** Mean number of feasible request sets of three or four per instance. */
+  meanLargerPools: number;
   /** Instances where exact served more riders than greedy. */
   exactServedMore: number;
   /** Instances with equal riders served but a strictly lower exact cost. */
@@ -67,12 +75,13 @@ export const DEFAULT_BENCHMARK: BenchmarkParams = {
   maxWaitS: 600,
   maxDetourRatio: 1.6,
   timeLimitS: 10,
+  maxPoolSize: DEFAULTS.maxPoolSize,
 };
 
 export function benchmarkGraph(
   scenario: BenchmarkScenario,
   seed: number,
-  limits: Pick<BenchmarkParams, "maxWaitS" | "maxDetourRatio">,
+  limits: Pick<BenchmarkParams, "maxWaitS" | "maxDetourRatio" | "maxPoolSize">,
 ): RtvGraph {
   const requests = generateRequests(scenario.requests, {
     seed,
@@ -89,6 +98,7 @@ export function benchmarkGraph(
       averageSpeedMps: DEFAULTS.averageSpeedMps,
       roadCircuity: DEFAULTS.roadCircuity,
     }),
+    { maxPoolSize: limits.maxPoolSize },
   );
 }
 
@@ -116,6 +126,9 @@ export function runBenchmark(
       provenOptimal: 0,
       exactServed: 0,
       greedyServed: 0,
+      pairOnlyServed: 0,
+      largePoolTrips: 0,
+      meanLargerPools: 0,
       exactServedMore: 0,
       exactCheaper: 0,
       ties: 0,
@@ -142,6 +155,16 @@ export function runBenchmark(
       if (exact.optimalityProven) row.provenOptimal += 1;
       row.exactServed += exact.servedRequests;
       row.greedyServed += greedy.servedRequests;
+      row.pairOnlyServed +=
+        params.maxPoolSize > 2
+          ? solveExact(benchmarkGraph(scenario, params.seed + i, { ...params, maxPoolSize: 2 }), engine, {
+              timeLimitS: params.timeLimitS,
+            }).servedRequests
+          : exact.servedRequests;
+      const sizeOf = new Map(graph.tripOptions.map((o) => [o.id, o.requestIds.length]));
+      row.largePoolTrips += exact.assignments.filter((a) => (sizeOf.get(a.tripOptionId) ?? 0) > 2).length;
+      row.meanLargerPools +=
+        (graph.stats.feasiblePoolsOfThree + graph.stats.feasiblePoolsOfFour) / params.instances;
       if (exact.servedRequests > greedy.servedRequests) row.exactServedMore += 1;
       else if (exact.servedRequests === greedy.servedRequests) {
         if (exact.totalCostUnits < greedy.totalCostUnits) row.exactCheaper += 1;

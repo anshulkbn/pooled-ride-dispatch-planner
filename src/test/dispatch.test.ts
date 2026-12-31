@@ -103,6 +103,102 @@ describe("RTV graph feasibility rules", () => {
   });
 });
 
+describe("pools of three and four requests", () => {
+  /** Every pickup order then every drop-off order, with no sub-pool pruning. */
+  const permutations = <T,>(items: T[]): T[][] =>
+    items.length <= 1
+      ? [items]
+      : items.flatMap((item, i) =>
+          permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]),
+        );
+  const cheapestRoute = (members: RideRequest[], v: Vehicle): number | null => {
+    if (members.reduce((sum, r) => sum + r.partySize, 0) > v.capacity) return null;
+    let best: number | null = null;
+    for (const pickups of permutations(members)) {
+      for (const dropoffs of permutations(members)) {
+        let at = v.location;
+        let clock = 0;
+        let cost = 0;
+        let ok = true;
+        const pickedAt = new Map<string, number>();
+        for (const r of pickups) {
+          const leg = model.travelTimeS(at, r.origin);
+          clock += leg;
+          cost += leg + clock;
+          if (clock > r.maxWaitS + 1e-9) ok = false;
+          pickedAt.set(r.id, clock);
+          at = r.origin;
+        }
+        for (const r of dropoffs) {
+          const leg = model.travelTimeS(at, r.destination);
+          clock += leg;
+          const solo = model.travelTimeS(r.origin, r.destination);
+          const ride = clock - (pickedAt.get(r.id) ?? 0);
+          const detour = Math.max(0, ride - solo);
+          cost += leg + detour;
+          if (detour > r.maxDetourS + 1e-9 || ride / Math.max(solo, 1) > r.maxDetourRatio + 1e-9) ok = false;
+          at = r.destination;
+        }
+        if (ok && (best === null || cost < best)) best = cost;
+      }
+    }
+    return best === null ? null : Math.round(best);
+  };
+  const subsets = <T,>(items: T[], size: number, from = 0): T[][] =>
+    size === 0
+      ? [[]]
+      : items.slice(from).flatMap((item, i) =>
+          subsets(items, size - 1, from + i + 1).map((rest) => [item, ...rest]),
+        );
+
+  it("finds exactly the feasible sets and their cheapest routes that exhaustive search finds", () => {
+    let poolsFound = 0;
+    for (const seed of [1, 3, 8]) {
+      // All requests arrive at time 0 so the brute force needs no dispatch clock.
+      const requests = generateRequests(14, { seed, horizonS: 0, maxWaitS: 600, maxDetourRatio: 1.6, maxDetourS: 300 })
+        .sort((a, b) => (a.id < b.id ? -1 : 1));
+      const vehicles = generateVehicles(5, seed + 4, 4);
+      const graph = buildRtvGraph(requests, vehicles, model, { dispatchTimeS: 0 });
+      const requestsOf = new Map(graph.tripOptions.map((o) => [o.id, o.requestIds]));
+      const found = new Map<string, number>();
+      for (const c of graph.candidates) {
+        const ids = requestsOf.get(c.tripOptionId) ?? [];
+        if (ids.length > 2) found.set(`${ids.join("+")}@${c.vehicleId}`, c.costUnits);
+      }
+      const expected = new Map<string, number>();
+      for (const size of [3, 4]) {
+        for (const members of subsets(requests, size)) {
+          for (const v of vehicles) {
+            const cost = cheapestRoute(members, v);
+            if (cost !== null) expected.set(`${members.map((r) => r.id).join("+")}@${v.id}`, cost);
+          }
+        }
+      }
+      expect(Object.fromEntries(found)).toEqual(Object.fromEntries(expected));
+      poolsFound += expected.size;
+    }
+    expect(poolsFound).toBeGreaterThan(0);
+  });
+
+  it("never seats more people than the vehicle holds and honours the largest-pool setting", () => {
+    const requests = generateRequests(40, { seed: 2, horizonS: 30, maxWaitS: 600, maxDetourRatio: 1.6, maxDetourS: 300 });
+    const vehicles = generateVehicles(12, 6, 4);
+    const partyOf = new Map(requests.map((r) => [r.id, r.partySize]));
+    const full = buildRtvGraph(requests, vehicles, model);
+    expect(full.stats.feasiblePoolsOfThree).toBeGreaterThan(0);
+    for (const option of full.tripOptions) {
+      expect(option.requestIds.reduce((sum, id) => sum + (partyOf.get(id) ?? 0), 0)).toBeLessThanOrEqual(4);
+      const firstDropoff = option.stops.findIndex((s) => s.action === "dropoff");
+      expect(option.stops.slice(firstDropoff).every((s) => s.action === "dropoff")).toBe(true);
+    }
+    const pairsOnly = buildRtvGraph(requests, vehicles, model, { maxPoolSize: 2 });
+    expect(pairsOnly.tripOptions.every((o) => o.requestIds.length <= 2)).toBe(true);
+    expect(solveExact(full, engine, { timeLimitS: 10 }).servedRequests).toBeGreaterThanOrEqual(
+      solveExact(pairsOnly, engine, { timeLimitS: 10 }).servedRequests,
+    );
+  });
+});
+
 describe("assignment solvers", () => {
   it("exact solver maximizes served requests first, then minimizes cost (matches brute force)", () => {
     for (const seed of [1, 2, 5, 7, 11]) {
@@ -174,6 +270,7 @@ describe("exact solver against the greedy heuristic", () => {
         maxWaitS: 600,
         maxDetourRatio: 1.6,
         timeLimitS: 10,
+        maxPoolSize: 4,
       },
       engine,
     );
@@ -185,6 +282,9 @@ describe("exact solver against the greedy heuristic", () => {
     expect(row.exactServed).toBeGreaterThan(row.greedyServed);
     expect(row.exactCheaper).toBeGreaterThan(0);
     expect(row.meanCostGapAtEqualService ?? 0).toBeGreaterThan(0);
+    // Pools of three and four can only add riders over pairs alone.
+    expect(row.exactServed).toBeGreaterThan(row.pairOnlyServed);
+    expect(row.largePoolTrips).toBeGreaterThan(0);
   });
 });
 

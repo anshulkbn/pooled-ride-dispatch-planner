@@ -11,6 +11,7 @@ import {
   PageHeader,
   Panel,
   RunProgress,
+  PoolSizeField,
   SliderField,
   Stat,
 } from "@/components/dispatch/ui";
@@ -53,6 +54,7 @@ const INITIAL: BatchParams = {
   maxWaitS: DEFAULTS.maxWaitS,
   maxDetourRatio: DEFAULTS.maxDetourRatio,
   seed: DEFAULTS.seed,
+  maxPoolSize: DEFAULTS.maxPoolSize,
 };
 
 const ROUTE_COLORS = Array.from({ length: 8 }, (_, i) => `var(--route-${i + 1})`);
@@ -90,7 +92,8 @@ function BatchDispatchPage() {
     return {
       meanWait: mean((m) => m.waitS),
       meanDetour: mean((m) => m.detourS),
-      pooledTrips: result.assignments.filter((a) => a.requestIds.length === 2).length,
+      pooledTrips: result.assignments.filter((a) => a.requestIds.length > 1).length,
+      largePoolTrips: result.assignments.filter((a) => a.requestIds.length > 2).length,
       routes,
     };
   }, [result]);
@@ -120,6 +123,7 @@ function BatchDispatchPage() {
             <SliderField id="vehicles" label="Vehicles" value={params.vehicleCount} min={2} max={20} onChange={(v) => set("vehicleCount", v)} />
             <SliderField id="max-wait" label="Maximum wait" value={params.maxWaitS} min={60} max={600} step={30} format={(v) => `${v} s`} onChange={(v) => set("maxWaitS", v)} />
             <SliderField id="max-detour" label="Maximum detour ratio" value={params.maxDetourRatio} min={1.05} max={1.6} step={0.05} format={(v) => v.toFixed(2)} onChange={(v) => set("maxDetourRatio", Math.round(v * 100) / 100)} />
+            <PoolSizeField id="max-pool" value={params.maxPoolSize} onChange={(v) => set("maxPoolSize", v)} />
             <div className="space-y-2">
               <Label htmlFor="seed">Random seed</Label>
               <Input
@@ -142,8 +146,8 @@ function BatchDispatchPage() {
             <RunProgress progress={runner.progress} />
             <ErrorNote message={runner.error} />
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Vehicles seat {DEFAULTS.vehicleCapacity}. Pooled trips carry at most two requests and
-              all four overlapping stop orders are tested.
+              Vehicles seat {DEFAULTS.vehicleCapacity}. A pooled trip picks everyone up before the
+              first drop-off, and every stop order is searched for the cheapest feasible route.
             </p>
           </form>
         </Panel>
@@ -157,7 +161,7 @@ function BatchDispatchPage() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-7">
               <Stat label="Served" value={result.servedRequests} tone="primary" />
               <Stat label="Unserved" value={result.unservedRequestIds.length} />
-              <Stat label="Pooled trips" value={view.pooledTrips} tone="pool" />
+              <Stat label="Pooled trips" value={view.pooledTrips} tone="pool" hint={`${view.largePoolTrips} with 3–4 requests`} />
               <Stat label="Mean wait" value={fmt.seconds(view.meanWait)} />
               <Stat label="Mean detour" value={fmt.seconds(view.meanDetour)} />
               <Stat label="Solver status" value={result.status} hint={result.optimalityProven ? "optimality proven" : "not proven"} />
@@ -215,8 +219,8 @@ function BatchDispatchPage() {
                                 <TableCell className="num">
                                   {a.requestIds.join(", ")}
                                   {a.requestIds.length > 1 ? (
-                                    <span className="ml-2 rounded bg-pool/15 px-1.5 py-0.5 font-sans text-[10px] font-medium uppercase tracking-wide text-pool">
-                                      pool
+                                    <span className="ml-2 inline-block whitespace-nowrap rounded bg-pool/15 px-1.5 py-0.5 font-sans text-[10px] font-medium uppercase tracking-wide text-pool">
+                                      pool of {a.requestIds.length}
                                     </span>
                                   ) : null}
                                 </TableCell>
@@ -241,6 +245,8 @@ function BatchDispatchPage() {
                       ["Trip options", result.tripOptionCount],
                       ["Feasible vehicle–trip edges", result.feasibleEdgeCount],
                       ["Feasible pooled options", result.stats.feasiblePooledOptions],
+                      ["Feasible sets of three requests", result.stats.feasiblePoolsOfThree],
+                      ["Feasible sets of four requests", result.stats.feasiblePoolsOfFour],
                       ["Pair orders pruned by wait bound", result.stats.waitBoundPruned],
                     ].map(([label, value]) => (
                       <div key={label} className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">

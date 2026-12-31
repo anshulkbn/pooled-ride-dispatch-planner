@@ -3,9 +3,11 @@ import { buildRtvGraph } from "./graph";
 import type { TravelTimeModel } from "./travel";
 import {
   byId,
+  emptyStats,
   nowMs,
   type GraphStats,
   type Point,
+  type PoolSize,
   type RideRequest,
   type RiderMetrics,
   type RtvGraph,
@@ -60,6 +62,7 @@ export interface ReplayOptions {
   solve: (graph: RtvGraph) => SolveResult;
   waitBoundPruning?: boolean;
   cacheTravelTimes?: boolean;
+  maxPoolSize?: PoolSize;
   onProgress?: (done: number, total: number) => void;
 }
 
@@ -135,6 +138,7 @@ export function simulateRollingDispatch(
       dispatchTimeS,
       waitBoundPruning: options.waitBoundPruning ?? true,
       cacheTravelTimes: options.cacheTravelTimes ?? true,
+      ...(options.maxPoolSize ? { maxPoolSize: options.maxPoolSize } : {}),
     });
     const graphBuildMs = nowMs() - graphStarted;
 
@@ -224,6 +228,8 @@ export interface ReplaySummary {
   serviceRate: number;
   expiredRequests: number;
   pooledTrips: number;
+  /** Pooled trips that carry three or four requests. */
+  largePoolTrips: number;
   pooledRequestRate: number;
   meanWaitS: number | null;
   p95WaitS: number | null;
@@ -256,12 +262,14 @@ export function summarizeReplay(result: ReplayResult): ReplaySummary {
   let served = 0;
   let pooledRequests = 0;
   let pooledTrips = 0;
+  let largePoolTrips = 0;
   let totalCostUnits = 0;
   for (const assignment of result.assignments) {
     served += assignment.requestIds.length;
     totalCostUnits += assignment.costUnits;
     if (assignment.requestIds.length > 1) {
       pooledTrips += 1;
+      if (assignment.requestIds.length > 2) largePoolTrips += 1;
       pooledRequests += assignment.requestIds.length;
     }
     for (const metrics of Object.values(assignment.metrics)) {
@@ -269,20 +277,7 @@ export function summarizeReplay(result: ReplayResult): ReplaySummary {
       detours.push(metrics.detourS);
     }
   }
-  const stats: GraphStats = {
-    pairOrderCount: 0,
-    pairOrdersEvaluated: 0,
-    waitBoundPruned: 0,
-    capacityPruned: 0,
-    withoutFirstPickupVehicle: 0,
-    withoutCombinedCapacityVehicle: 0,
-    withoutFeasibleRoute: 0,
-    withFeasibleRoute: 0,
-    feasiblePooledOptions: 0,
-    feasiblePooledEdges: 0,
-    travelCacheHits: 0,
-    travelCacheMisses: 0,
-  };
+  const stats: GraphStats = emptyStats();
   let graphBuildMs = 0;
   let solverMs = 0;
   let unprovenCycles = 0;
@@ -306,6 +301,7 @@ export function summarizeReplay(result: ReplayResult): ReplaySummary {
     serviceRate: result.requestCount > 0 ? served / result.requestCount : 1,
     expiredRequests: result.expiredRequestIds.length,
     pooledTrips,
+    largePoolTrips,
     pooledRequestRate: served > 0 ? pooledRequests / served : 0,
     meanWaitS: mean(waits),
     p95WaitS: p95(waits),
