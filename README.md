@@ -9,6 +9,10 @@ next to real demand.
 
 **Live app:** https://pooled-ride-dispatch-planner.lovable.app
 
+![Batch dispatch: 40 requests and 8 vehicles solved to proven optimality, with pools of two, three and four drawn on the map](docs/screenshots/batch-dispatch.png)
+
+*Batch dispatch: one window of 40 requests and 8 vehicles, solved to proven optimality with pools of up to four requests.*
+
 | Page | What it shows |
 | --- | --- |
 | Batch dispatch (`/`) | One dispatch window: graph size, pruning, the optimal assignment and each route on a map |
@@ -115,6 +119,8 @@ up to four requests, 10 seeded instances per row (`bun run benchmark`):
 | 60 | 18 | 69.5% | 68.7% | 56.2% | 75 | 5/10 | 5/10 | 0/10 | 4.95% | 2,081 | 82.3% | 230 / 2,863 ms | 0.68 ms |
 | 80 | 24 | 74.6% | 74.0% | 57.3% | 126 | 4/10 | 6/10 | 0/10 | 4.02% | 5,819 | 81.7% | 1,022 / 4,539 ms | 3.12 ms |
 
+![Solver benchmark: exact vs greedy results by problem size and a runtime chart](docs/screenshots/solver-benchmark.png)
+
 - All 40 instances were solved to **proven optimality**.
 - **Larger pools matter most.** "Pairs-only served" is the exact solver on the
   same instances with pools capped at two requests. Allowing three and four
@@ -135,6 +141,8 @@ cost columns are deterministic.
 both served the same number of riders.
 
 ### Real demand: NYC TLC Yellow Taxi, October 2026
+
+![TLC demand: pickups by day and hour, most common zone pairs and a saved fleet-size sweep](docs/screenshots/tlc-demand.png)
 
 - 4,366,094 rows read, 2,945,395 valid trips over 31 days; peak Thursday 18:00;
   median trip 820 s.
